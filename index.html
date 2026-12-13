@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Office Desk · Operations</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#122d40;font:15px/1.5 system-ui}main,header>div{max-width:1040px;margin:auto;padding:20px}
+header{background:#102e43;color:white}header>div,.row,article,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header b{font-size:21px}header b:before{content:'◈';color:#62dfbd;margin-right:10px}h1{letter-spacing:-1px;font-size:30px;margin:10px 0}small,p{color:#50687b}header small{color:#c6d7e4}
+button,input,select,textarea{font:inherit;border:1px solid #ccdae1;border-radius:9px;padding:10px 13px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#07816e}button.active,.primary{background:#006f61;color:white;border-color:#006f61}
+nav{display:grid;grid-template-columns:repeat(4,1fr);margin:16px 0 26px}nav button{text-align:left;padding:15px}nav strong{display:block;font-size:26px}
+article{padding:18px;background:white;border-radius:12px;margin:10px 0;border:1px solid #dde6ec;overflow-wrap:anywhere}article>div:first-child{min-width:0;flex:1 1 220px}article p{margin:3px 0;white-space:pre-line}article b{font-size:17px}
+span{background:#e4f4f0;color:#086253;border-radius:8px;padding:5px 9px;font-size:13px}.late,#error{color:#a73021;background:#ffebe7}
+dialog{border:0;border-radius:18px;padding:24px;width:min(460px,94vw);color:inherit}dialog::backdrop{background:#102e4388}label{display:block;font-weight:600;margin-bottom:12px}label>*{display:block;width:100%;margin-top:4px}#search{flex:1;min-width:120px}#error:empty{display:none}
+@media(max-width:640px){nav{grid-template-columns:1fr 1fr}main{padding:14px}nav button{padding:10px}h1{font-size:25px}}
+</style>
+<header><div><b>Office Desk</b><small>Personal workspace · Stored in this browser</small></div></header>
+<main>
+<div class="row"><h1>Operations overview</h1><button id="sample">Load examples</button></div>
+<nav aria-label="Registers"></nav>
+<div class="row"><h2 id="title"></h2><button class="primary" id="add"></button></div>
+<div class="row"><input type="search" id="search" placeholder="Search records" aria-label="Search records"><select id="filter" aria-label="Status"></select><button id="exportBtn">Export CSV</button></div>
+<p id="summary" aria-live="polite"></p><section id="list"></section>
+<p id="notice" role="alert"></p>
+</main>
+<dialog><form><h2 id="heading"></h2><div id="fields"></div><p role="alert" id="error"></p>
+<div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Save record</button></div></form></dialog>
+<script id="rules">
+function key(s){return s.trim().replace(/\s+/g,' ').toLowerCase()}
+function validate(x,rows){
+  if(!x.name.trim()||!x.owner.trim())return 'Enter a name and responsible person.'
+  const others=rows.filter(y=>x.type===y.type && x.id!==y.id)
+  if(x.type==='Assets' && others.some(y=>key(x.code)===key(y.code)))return 'Asset ID already registered.'
+  if(x.type==='Assets' && !x.code.trim())return 'Enter an asset ID.'
+  if(x.type==='Bookings'){
+    if(x.end<=x.start)return 'End time must be after start time.'
+    if(x.status!=='Cancelled' && others.some(y=>y.status!=='Cancelled' && key(x.name)===key(y.name) && x.date===y.date && x.start<y.end && y.start<x.end))return 'Room already booked for this time.'
+  }
+  return ''
+}
+function csvCell(v){
+  let s=String(v??'')
+  if(/^\s*[=+@-]|^[\t\r\n]/.test(s))s="'"+s
+  return '"'+s.replaceAll('"','""')+'"'
+}
+</script>
+<script>
+const $=s=>document.querySelector(s), db='office-desk-v1'
+const types={
+ Tasks:['task','Task','Due date','Open','In progress','Done'],
+ Bookings:['booking','Room','Meeting date','Confirmed','Cancelled'],
+ Assets:['asset','Asset name','Next service','In use','Available','In repair','Retired'],
+ Maintenance:['request','Issue','Due date','Open','In progress','Closed']
+}
+const day=(d=new Date())=>new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)
+let rows=[],type='Tasks',editing=null,blocked=false
+try{rows=JSON.parse(localStorage.getItem(db)||'[]');if(!Array.isArray(rows))throw Error()}
+catch{blocked=true;rows=[];$('#notice').textContent='Storage unavailable. Saving disabled to protect existing records.'}
+function save(next){
+ try{
+  if(blocked || JSON.stringify(rows)!== (localStorage.getItem(db)||'[]'))throw Error()
+  localStorage.setItem(db,JSON.stringify(next))
+ }catch{
+  $( $('dialog').open?'#error':'#notice').textContent='Could not save. Check browser storage and reload to see changes from other tabs.'
+  return false
+ }
+ rows=next;render();return true
+}
+function node(tag,text,parent){
+ const el=document.createElement(tag);el.textContent=text;parent.append(el);return el
+}
+function selectType(name){
+ type=name;$('#search').value='';$('#filter').replaceChildren(new Option('All statuses',''),...types[type].slice(3).map(v=>new Option(v,v)));render()
+}
+function visible(){
+ return rows.filter(r=>r.type===type && (!$('#filter').value||r.status===$('#filter').value) &&
+ key(Object.values(r).join(' ')).includes(key($('#search').value))).sort((a,b)=>(a.date+(a.start||'')).localeCompare(b.date+(b.start||'')))
+}
+function overdue(r){return r.date<day() && !['Done','Closed','Retired'].includes(r.status) && r.type!=='Bookings'}
+function render(){
+ $('nav').replaceChildren()
+ for(const t in types){
+  const b=node('button',t,$('nav'));b.onclick=()=>selectType(t);b.className=t===type?'active':''
+  b.setAttribute('aria-pressed',t===type);node('strong',rows.filter(r=>r.type===t).length,b)
+ }
+ $('#sample').hidden=rows.length>0;$('#title').textContent=type;$('#add').textContent='+ Add '+types[type][0]
+ const items=visible(),list=$('#list');list.replaceChildren()
+ $('#summary').textContent=items.length+' records'+(type==='Bookings'?'':' · '+items.filter(overdue).length+' overdue')
+ if(!items.length)node('p',rows.some(x=>x.type===type)?'No matching records.':'Add your first '+types[type][0]+' to get started.',list)
+ for(const r of items){
+  const card=node('article','',list),info=node('div','',card)
+  node('b',[r.code,r.name].filter(Boolean).join(' · '),info)
+  node('p',[r.owner,r.location,r.priority,r.notes].filter(Boolean).join(' · '),info)
+  node('small',types[type][2]+' · '+r.date+(r.start?' · '+r.start+'–'+r.end:''),info)
+  const badge=node('span',(overdue(r)?'Overdue · ':'')+r.status,card)
+  if(overdue(r))badge.className='late'
+  node('button','Edit',card).onclick=()=>edit(r)
+  node('button','Delete',card).onclick=()=>{if(confirm('Delete '+r.name+'?'))save(rows.filter(x=>x.id!==r.id))}
+ }
+}
+function edit(r={}){
+ editing=r;$('#error').textContent='';$('#fields').replaceChildren()
+ const [noun,label,date,...statuses]=types[type]
+ $('#heading').textContent=(r.id?'Edit ':'Add ')+noun
+ function field(name,title,kind='text',optional=false){
+  const options=Array.isArray(kind)
+  const input=node(options?'select':kind==='textarea'?'textarea':'input','',node('label',title,$('#fields')))
+  if(options)kind.forEach(v=>input.add(new Option(v,v)))
+  else if(kind!=='textarea')input.type=kind
+  input.name=name;input.required=!optional;input.value=r[name]??(options?kind[0]:kind==='date'?day():'')
+ }
+ if(type==='Assets')field('code','Asset ID')
+ field('name',label);field('owner',type==='Bookings'?'Organiser':'Responsible person')
+ if(type!=='Bookings')field('location','Location (optional)','text',true)
+ field('date',date,'date')
+ if(type==='Bookings'){field('start','Start','time');field('end','End','time')}
+ if(['Tasks','Maintenance'].includes(type))field('priority','Priority',['Normal','High','Urgent'])
+ field('status','Status',statuses);field('notes','Notes (optional)','textarea',true)
+ $('dialog').showModal()
+}
+$('form').onsubmit=e=>{
+ e.preventDefault()
+ const x={type,id:editing.id||Date.now(),...Object.fromEntries(new FormData(e.target))}
+ const err=validate(x,rows)
+ if(err){$('#error').textContent=err;return}
+ if(save([...rows.filter(y=>y.id!==x.id),x])){$('dialog').close();selectType(type)}
+}
+$('#add').onclick=()=>edit();$('#cancel').onclick=()=>$('dialog').close()
+$('#search').oninput=$('#filter').onchange=render
+$('#sample').onclick=()=>save(Object.entries(types).map(([type,v],i)=>({
+ id:i+1,type,name:['Review supplies','Cedar','Projector','Repair loose handle'][i],owner:'Alex',date:day(),status:v[3],notes:'Example',
+ ...[ {priority:'Normal'},{start:'10:00',end:'11:00'},{code:'DEMO-01'},{priority:'High'} ][i]
+})))
+$('#exportBtn').onclick=()=>{
+ const cols=['type','code','name','owner','location','date','start','end','priority','status','notes']
+ const data=[cols,...visible().map(x=>cols.map(k=>x[k]))].map(row=>row.map(csvCell).join(',')).join('\r\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+data],{type:'text/csv;charset=utf-8'}));a.download=type+'-'+day()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+selectType(type)
+</script></html>
