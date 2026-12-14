@@ -27,6 +27,11 @@ dialog{border:0;border-radius:18px;padding:24px;width:min(460px,94vw);color:inhe
 <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Save record</button></div></form></dialog>
 <script id="rules">
 function key(s){return s.trim().replace(/\s+/g,' ').toLowerCase()}
+function nextId(rows, now=Date.now()){
+  const used=new Set(rows.map(r=>r.id))
+  while(used.has(now))now++
+  return now
+}
 function validate(x,rows){
   if(!x.name.trim()||!x.owner.trim())return 'Enter a name and responsible person.'
   const others=rows.filter(y=>x.type===y.type && x.id!==y.id)
@@ -120,7 +125,7 @@ function edit(r={}){
 }
 $('form').onsubmit=e=>{
  e.preventDefault()
- const x={type,id:editing.id||Date.now(),...Object.fromEntries(new FormData(e.target))}
+ const x={type,id:editing.id??nextId(rows),...Object.fromEntries(new FormData(e.target))}
  const err=validate(x,rows)
  if(err){$('#error').textContent=err;return}
  if(save([...rows.filter(y=>y.id!==x.id),x])){$('dialog').close();selectType(type)}
